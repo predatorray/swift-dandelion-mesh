@@ -28,10 +28,10 @@ jobs:
           - name: macOS
             command: swift test
           - name: iOS
-            command: xcodebuild -quiet -scheme DandelionMesh -destination 'generic/platform=iOS' build
+            command: xcodebuild -quiet -scheme swift-dandelion-mesh -destination 'generic/platform=iOS' build
           - name: Mac Catalyst
             command: >-
-              xcodebuild -quiet -scheme DandelionMesh
+              xcodebuild -quiet -scheme swift-dandelion-mesh
               -destination 'generic/platform=macOS,variant=Mac Catalyst' build
     steps:
       - uses: actions/checkout@v6
