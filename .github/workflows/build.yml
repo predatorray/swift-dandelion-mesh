@@ -1,0 +1,38 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:6.2
+    steps:
+      - uses: actions/checkout@v6
+      - run: swift test
+
+  apple:
+    name: ${{ matrix.name }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            command: swift test
+          - name: iOS
+            command: xcodebuild -quiet -scheme DandelionMesh -destination 'generic/platform=iOS' build
+          - name: Mac Catalyst
+            command: >-
+              xcodebuild -quiet -scheme DandelionMesh
+              -destination 'generic/platform=macOS,variant=Mac Catalyst' build
+    steps:
+      - uses: actions/checkout@v6
+      - run: ${{ matrix.command }}
