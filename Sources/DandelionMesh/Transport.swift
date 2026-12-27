@@ -8,7 +8,7 @@ public enum TransportEvent: Sendable {
     case failed(any Error)
 }
 
-/// Carries bytes between the devices of a match, such as ``GameKitTransport``.
+/// Carries bytes between the devices of a match, such as ``LocalNetworkTransport`` or ``GameKitTransport``.
 ///
 /// Remote peers are known by names that only need to have a meaning on this device. What is sent to
 /// a peer has to arrive complete and in order for as long as the peer is connected, and

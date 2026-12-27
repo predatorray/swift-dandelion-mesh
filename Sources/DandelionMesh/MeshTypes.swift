@@ -25,6 +25,9 @@ public enum MeshEvent<Content: Codable & Sendable>: Sendable {
     case message(MeshMessage<Content>)
     /// A peer sent something that cannot be read: an error in the game, or an attempt to cheat.
     case unreadableMessage(from: PeerID)
+    /// A peer has received other messages than we have, or claims to. Without cheating this does not
+    /// happen: the app of the peer or of a leader is a modified one. Comes once for each peer.
+    case disagreement(with: PeerID)
     case peerDisconnected(PeerID)
     case peerReconnected(PeerID)
     /// The peer whose device orders the messages at the moment. This matters to nobody but the

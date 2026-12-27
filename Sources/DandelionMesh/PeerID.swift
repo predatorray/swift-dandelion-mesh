@@ -4,7 +4,8 @@
 public struct PeerID: Hashable, Comparable, Codable, Sendable, CustomStringConvertible {
     public let rawValue: String
 
-    init(rawValue: String) {
+    /// - Parameter rawValue: what another device has as the ``rawValue`` of the peer.
+    public init(rawValue: String) {
         self.rawValue = rawValue
     }
 

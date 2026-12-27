@@ -2,7 +2,7 @@ import Foundation
 
 /// Lets the peers of a match agree on one list of messages without a server.
 ///
-/// It reaches the other devices through a ``Transport``: Game Center, or any other network.
+/// It reaches the other devices through a ``Transport``: the local network, Game Center, or any other.
 ///
 /// The devices elect a leader, which puts the messages of all peers in order (with the Raft
 /// algorithm). If the leader goes away, another device takes over. A game that changes its state only
@@ -17,8 +17,9 @@ import Foundation
 /// ```
 ///
 /// The leader cannot forge or change messages, because they are signed, and cannot read private ones.
-/// Raft does expect the devices to run the real app, though: a modified one could stop the match, and
-/// as the leader hold messages back or show different peers a different order.
+/// If it shows different peers different messages, or another order, they notice it with the next
+/// message of each other: ``MeshEvent/disagreement(with:)``. Raft does expect the devices to run the
+/// real app, though: a modified one can still stop the match, or hold messages back.
 public actor Mesh<Content: Codable & Sendable> {
     private enum Packet: Codable {
         /// `isReply` keeps two devices from greeting each other forever.
@@ -48,7 +49,7 @@ public actor Mesh<Content: Codable & Sendable> {
         let term: Int
     }
 
-    private static var version: Int { 1 }
+    private static var version: Int { 2 }
 
     /// The local peer.
     public nonisolated let localPeer: PeerID
@@ -57,8 +58,10 @@ public actor Mesh<Content: Codable & Sendable> {
 
     let transport: any Transport
     private let peerCount: Int
+    /// `nil` if whoever comes first takes part.
+    private let expectedPeers: Set<PeerID>?
     private let configuration: MeshConfiguration
-    private let identity = Identity()
+    private let identity: MeshIdentity
     private let eventContinuation: AsyncStream<MeshEvent<Content>>.Continuation
     private let startTime = ContinuousClock.now
     private var tasks: [Task<Void, Never>] = []
@@ -77,15 +80,41 @@ public actor Mesh<Content: Codable & Sendable> {
     private var retryDue = Duration.zero
     /// The sequence number that the next message of each peer must have.
     private var nextSequence: [PeerID: Int] = [:]
+    /// What we had received after each message, starting with none.
+    private var histories = [History()]
+    private var disagreeing: Set<PeerID> = []
 
+    /// Starts a match with the first peers that connect.
+    ///
     /// - Parameter peerCount: The number of peers of the match, including the local one. The match
     ///   starts when all of them are connected.
     public init(transport: any Transport, peerCount: Int, configuration: MeshConfiguration = MeshConfiguration()) {
         precondition(peerCount >= 1)
+        self.init(transport, MeshIdentity(), peerCount, nil, configuration)
+    }
+
+    /// Starts a match with certain peers, for example those who have met in a lobby. Nobody else can
+    /// take the place of one.
+    ///
+    /// - Parameter peers: The peers of the match. The local one may be left out.
+    public init(
+        transport: any Transport, identity: MeshIdentity, peers: Set<PeerID>,
+        configuration: MeshConfiguration = MeshConfiguration()
+    ) {
+        let others = peers.subtracting([identity.id])
+        self.init(transport, identity, others.count + 1, others, configuration)
+    }
+
+    private init(
+        _ transport: any Transport, _ identity: MeshIdentity, _ peerCount: Int, _ expectedPeers: Set<PeerID>?,
+        _ configuration: MeshConfiguration
+    ) {
         self.transport = transport
+        self.identity = identity
         self.peerCount = peerCount
+        self.expectedPeers = expectedPeers
         self.configuration = configuration
-        localPeer = identity.credentials.id
+        localPeer = identity.id
         (events, eventContinuation) = AsyncStream.makeStream()
     }
 
@@ -199,6 +228,7 @@ public actor Mesh<Content: Codable & Sendable> {
         case .hello(let version, let credentials, let isReply):
             guard version == Self.version, credentials.isValid else { return }
             let id = credentials.id
+            guard expectedPeers?.contains(id) ?? true else { return }
             // The first keys of a peer are final, and no two peers can have the same
             let isKnown = links[name]?.credentials == credentials
             let isTaken = id == localPeer || transportName(of: id) != nil
@@ -288,7 +318,7 @@ public actor Mesh<Content: Codable & Sendable> {
             if pending[i].signed == nil {
                 let message = SignedMessage(
                     sender: localPeer, sequence: pending[i].sequence, recipient: pending[i].recipient,
-                    body: pending[i].body)
+                    history: histories.last!, body: pending[i].body)
                 // Signing with a key of our own does not fail
                 pending[i].signed = try? roster.sign(message, with: identity)
             }
@@ -306,6 +336,12 @@ public actor Mesh<Content: Codable & Sendable> {
         guard let roster, message.sequence == nextSequence[message.sender, default: 0],
               roster.isAuthentic(message) else { return } // sent twice, out of order, or forged
         nextSequence[message.sender] = message.sequence + 1
+        // Whatever the sender had received comes before this message, so we have it too
+        let isKnown = histories.indices.contains(message.history.count) && histories[message.history.count] == message.history
+        if !isKnown, disagreeing.insert(message.sender).inserted {
+            eventContinuation.yield(.disagreement(with: message.sender))
+        }
+        histories.append(roster.history(histories.last!, adding: message))
 
         if message.recipient == nil || message.recipient == localPeer {
             let isPrivate = message.recipient != nil

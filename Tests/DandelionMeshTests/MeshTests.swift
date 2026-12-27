@@ -30,7 +30,7 @@ private actor Seat {
         case .leaderChanged(let leader): self.leader = leader
         case .peerDisconnected(let peer): disconnected.insert(peer)
         case .peerReconnected(let peer): disconnected.remove(peer)
-        case .unreadableMessage, .failed: Issue.record("unexpected \(event)")
+        case .unreadableMessage, .disagreement, .failed: Issue.record("unexpected \(event)")
         }
     }
 
