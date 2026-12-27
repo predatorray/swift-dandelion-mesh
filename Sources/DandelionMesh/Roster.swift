@@ -20,10 +20,17 @@ struct Credentials: Codable, Hashable, Sendable {
     }
 }
 
-/// The secret keys of the local peer, made for one match.
-struct Identity: Sendable {
+/// The secret keys of the local peer. Make them for one match, and do not use them again.
+///
+/// A ``Mesh`` makes its own unless the peers have to know each other before the match, for example in a
+/// lobby. Then every device makes its identity first, and tells the others the ``id``.
+public struct MeshIdentity: Sendable {
     private let signing = Curve25519.Signing.PrivateKey()
     private let agreement = Curve25519.KeyAgreement.PrivateKey()
+
+    public init() {}
+
+    public var id: PeerID { credentials.id }
 
     var credentials: Credentials {
         Credentials(
@@ -54,8 +61,21 @@ struct SignedMessage: Codable, Sendable {
     let sequence: Int
     /// `nil` if the message is for everybody. Otherwise only this peer can read the body.
     let recipient: PeerID?
+    /// What the sender had received by then.
+    var history = History()
     let body: Data
     var signature = Data()
+}
+
+/// Stands for the messages that a peer has received, and for their order.
+///
+/// Every message carries that of its sender. If a leader shows different messages to different peers,
+/// it cannot hide that from them: their next messages give it away.
+struct History: Codable, Hashable, Sendable {
+    fileprivate static let digestSize = 32
+
+    var count = 0
+    var digest = Data(count: digestSize)
 }
 
 /// The peers of a match and their public keys.
@@ -85,20 +105,24 @@ struct Roster: Sendable {
         return hpke.encapsulatedKey + ciphertext
     }
 
-    func open(_ message: SignedMessage, with identity: Identity) throws -> Data {
+    func open(_ message: SignedMessage, with identity: MeshIdentity) throws -> Data {
         try identity.open(message.body, context: context(sender: message.sender))
     }
 
-    func sign(_ message: SignedMessage, with identity: Identity) throws -> SignedMessage {
+    func sign(_ message: SignedMessage, with identity: MeshIdentity) throws -> SignedMessage {
         var signed = message
         signed.signature = try identity.sign(signedBytes(of: message))
         return signed
     }
 
     func isAuthentic(_ message: SignedMessage) -> Bool {
-        guard message.recipient.map(contains) ?? true, let keys = credentials[message.sender],
+        guard message.recipient.map(contains) ?? true, message.history.digest.count == History.digestSize, let keys = credentials[message.sender],
               let key = try? Curve25519.Signing.PublicKey(rawRepresentation: keys.signingKey) else { return false }
         return key.isValidSignature(message.signature, for: signedBytes(of: message))
+    }
+
+    func history(_ history: History, adding message: SignedMessage) -> History {
+        History(count: history.count + 1, digest: Data(SHA256.hash(data: history.digest + signedBytes(of: message))))
     }
 
     private func context(sender: PeerID) -> Data {
@@ -108,7 +132,10 @@ struct Roster: Sendable {
     /// All parts but the last have a fixed size, so two different messages never give the same bytes.
     private func signedBytes(of message: SignedMessage) -> Data {
         var bytes = Data("dandelion-mesh message".utf8) + fingerprint + Data(message.sender.rawValue.utf8)
-        withUnsafeBytes(of: UInt64(bitPattern: Int64(message.sequence)).bigEndian) { bytes.append(contentsOf: $0) }
+        for number in [message.sequence, message.history.count] {
+            withUnsafeBytes(of: UInt64(bitPattern: Int64(number)).bigEndian) { bytes.append(contentsOf: $0) }
+        }
+        bytes += message.history.digest
         let recipient = message.recipient?.rawValue ?? String(repeating: "-", count: 64)
         return bytes + Data(recipient.utf8) + message.body
     }

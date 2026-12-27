@@ -25,7 +25,7 @@ import Testing
     }
 
     @Test func onlyTheAuthorCanSign() throws {
-        let (alice, bob) = (Identity(), Identity())
+        let (alice, bob) = (MeshIdentity(), MeshIdentity())
         let roster = Roster([alice.credentials, bob.credentials])
         let message = SignedMessage(
             sender: alice.credentials.id, sequence: 3, recipient: nil, body: Data("discard".utf8))
@@ -42,12 +42,15 @@ import Testing
         #expect(!roster.isAuthentic(changed(sequence: 4)))
         #expect(!roster.isAuthentic(changed(recipient: bob.credentials.id)))
         #expect(!roster.isAuthentic(changed(body: "riichi")))
+        var forged = changed()
+        forged.history.count = 1
+        #expect(!roster.isAuthentic(forged))
         // Nor does it count at another roster
-        #expect(!Roster([alice.credentials, Identity().credentials]).isAuthentic(signed))
+        #expect(!Roster([alice.credentials, MeshIdentity().credentials]).isAuthentic(signed))
     }
 
     @Test func onlyTheRecipientCanOpen() throws {
-        let (alice, bob, eve) = (Identity(), Identity(), Identity())
+        let (alice, bob, eve) = (MeshIdentity(), MeshIdentity(), MeshIdentity())
         let roster = Roster([alice, bob, eve].map(\.credentials))
         let secret = Data("key 17".utf8)
         let body = try roster.seal(secret, from: alice.credentials.id, to: bob.credentials.id)
